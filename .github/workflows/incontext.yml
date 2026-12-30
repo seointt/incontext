@@ -15,16 +15,19 @@ concurrency:
   cancel-in-progress: false
 jobs:
   lesson:
-    if: github.event_name == 'workflow_dispatch' || vars.CREATORS != ''
+    if: github.event_name == 'workflow_dispatch' || vars.PAUSE_DAILY != 'true'
+    env:
+      HAS_YT: ${{ secrets.YOUTUBE_API_KEY != '' && 'yes' || 'no' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Read current lesson list
-        if: inputs.video == ''
+        if: inputs.video == '' && env.HAS_YT == 'yes'
         uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Generate lesson
+        if: github.event_name == 'workflow_dispatch' || env.HAS_YT == 'yes'
         env:
           VIDEO: ${{ inputs.video }}
           KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -34,12 +37,34 @@ jobs:
         run: |
           import json, os, re, sys, urllib.request, urllib.error, urllib.parse
           def fail(msg):
-              print("::error::InContext v4 - "+msg,flush=True)
+              print("::error::InContext v5 - "+msg,flush=True)
               sys.exit(1)
           import random, pathlib
           def choose():
               handles=list(dict.fromkeys(x.strip().rstrip('/').split('/')[-1] for x in re.split(r'[\s,]+',os.getenv('CHANNELS','').strip()) if x))
-              if not handles: fail("URL을 입력하거나 CREATORS 변수를 설정하세요.")
+              if not handles:
+                  handles=[
+                      "UCWI1AJmkMm_sbTX_Ps8gQAw",  # Sydney Serena
+                      "UCEtufNfJ95oU4z15ZudPnbw",  # Birta Hlin
+                      "UC-Q1yyL-PWpuaZ5GDRVhtCA",  # Alia Zaita
+                      "UCT9y7nOBdqfWuaZJ_x9mPkA",  # Hannah Elise
+                      "UCJJylrYj79O88_ZnJ7-rZtw",  # Hannah Adkins
+                      "UCNqLK36Gm214qufpgC5C45w",  # Ava Jules
+                      "UCr1nLIQFpNV5DxD22qxGsyQ",  # Nicole Laeno
+                      "UCsopuR4Uw3TSA1VPY0MyAfQ",  # Claudia Sulewski
+                      "UC1zACndCursf-RTGr9YvQmQ",  # ur mom ashley
+                      "UCqJODva8CJ_JTbi5ssC2L-g",  # Michelle Choi
+                      "UCCwIU-vX2sO6e8hwJS6rQiQ",  # Moya Mawhinney
+                      "UC67frK48u_HDpVsIQMuwpWg",  # Kieun Choi
+                      "UCgWfS_47YPVbKx5EK4FLm4A",  # Jenn Im
+                      "UCq8GIvVUKcsTTYUIkH6Q-bw",  # Fernanda Ramirez
+                      "UC3VAJ9YreickTEBMA03XQwA",  # Ruby Lyn
+                      "UCh-gL3ho8PXB0TxEsRYDj8A",  # clarisseintheclouds
+                      "UCJifrDf6IeZlKMwWpX0Vl7g",  # Elena Téa
+                      "UC845ROXVD3U-h8lCeWxbuDA",  # Katarina Krebs
+                      "UCpEcZL5B7i6gJYGfqLvMCbg",  # Linda Sun
+                      "UCgNUeSxwTH5tE9Bgvzek-5Q",  # Sanne Vloet
+                  ]
               yt=os.getenv('YT','').strip()
               if not yt: fail("채널 자동 선택에는 YOUTUBE_API_KEY가 필요합니다.")
               old=pathlib.Path('lesson.json')
@@ -55,6 +80,8 @@ jobs:
                   except (OSError,ValueError,KeyError): pass
                   return []
               random.shuffle(handles)
+              recent=[x.get("creator") for x in lessons[-2:]]
+              fallback=None
               for h in handles[:20]:
                   if not re.fullmatch(r'@?[\w.-]{1,100}',h): continue
                   filt={'id':h} if re.fullmatch(r'UC[\w-]{22}',h) else {'forHandle':h}
@@ -76,7 +103,10 @@ jobs:
                       options.append((item['id'],weight,item['snippet']['channelTitle']))
                   if options:
                       vid,_,creator=random.choices(options,weights=[o[1] for o in options])[0]
-                      return 'https://youtu.be/'+vid,creator
+                      pick=('https://youtu.be/'+vid,creator)
+                      if creator not in recent: return pick
+                      fallback=pick
+              if fallback: return fallback
               fail("새 영상 후보 없음 | 채널 핸들 또는 기존 레슨 확인")
           url=os.getenv("VIDEO","").strip()
           channel=""
@@ -109,7 +139,7 @@ jobs:
               else:
                   prompt+=" Select a coherent scene with 55 to 75 seconds between the first and last spoken caption. Prefer storytime, opinions or casual reactions. Avoid sponsorships and music. Give absolute times from original video start."
               payload={"model":"gemini-3.1-flash-lite","background":True,"store":True,"input":[video,{"type":"text","text":prompt}],"response_format":{"type":"text","mime_type":"application/json","schema":schema}}
-              print("InContext v4 |", "fixed clip" if window else "auto",flush=True)
+              print("InContext v5 |", "fixed clip" if window else "auto",flush=True)
               import time, socket, ssl, http.client
               root="https://generativelanguage.googleapis.com/v1beta/interactions"
               headers={"x-goog-api-key":key,"Content-Type":"application/json"}
@@ -236,7 +266,8 @@ jobs:
           with open("lesson.json","w",encoding="utf8") as f:
               json.dump(dict(schemaVersion=1,lessons=[lesson]),f,ensure_ascii=False,indent=2)
           print("레슨 생성 완료. AI 전사와 시간은 직접 확인하세요.")
-      - uses: actions/upload-artifact@v7
+      - if: github.event_name == 'workflow_dispatch' || env.HAS_YT == 'yes'
+        uses: actions/upload-artifact@v7
         with:
           name: InContext
           path: lesson.json
