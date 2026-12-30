@@ -1,0 +1,40 @@
+name: Publish lesson
+on:
+  workflow_run:
+    workflows: [InContext]
+    types: [completed]
+permissions:
+  contents: write
+  actions: read
+  pages: write
+concurrency: publish-lesson
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: InContext
+          path: new
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Merge lesson
+        shell: python
+        run: |
+          import json, os
+          def load(p):
+              return json.load(open(p, encoding="utf8"))["lessons"] if os.path.exists(p) else []
+          m = {l["id"]: l for l in load("lesson.json") + load("new/lesson.json")}
+          with open("lesson.json", "w", encoding="utf8") as f:
+              json.dump({"schemaVersion": 1, "lessons": list(m.values())}, f, ensure_ascii=False, indent=2)
+      - name: Commit and rebuild Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add lesson.json
+          git diff --cached --quiet || { git commit -m "Add lesson" && git push; }
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
