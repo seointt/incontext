@@ -34,10 +34,26 @@ const TE={'JbPTTs1y0sg-148':'Filming Alone at a Café: Do I Stand Out?','qwoAHOs
 const titles=l=>{const t=l.titleEn||TE[l.id];return`<h1 lang="en">${esc(t||l.title)}</h1>`+(t?`<p class="sub">${esc(l.title)}</p>`:'')};
 const card=l=>`<div class="row">${thumb(l)}${titles(l)}<p class="sub">${esc(l.creator)}, ${esc(l.level)}, ${l.endSec-l.startSec}초, 표현 ${l.expressions.length}개, ${esc(l.tags.join(', '))}</p>${B('open:'+l.id,'학습 시작','go')}</div>`;
 const keys=()=>all().flatMap(l=>l.expressions.map(e=>({k:l.id+'|'+e.id,l,e}))).concat(S.old.map(o=>({k:o.id+'|'+o.e.id,l:all().find(l=>l.id==o.id),e:o.e})).filter(x=>x.l));
+let homeIdV6='',loadingV6=true;
+function randomHomeV6(){
+  const items=all();
+  if(!items.length)return '<p>레슨을 준비 중이에요.</p>';
+  let chosen=items.find(x=>x.id===homeIdV6);
+  if(!chosen){
+    let last='';
+    try{last=sessionStorage.getItem('incontext.lastVideo.v6')||''}catch{}
+    const pool=items.filter(x=>x.videoId!==last);
+    const candidates=pool.length?pool:items;
+    chosen=candidates[Math.floor(Math.random()*candidates.length)];
+    homeIdV6=chosen.id;
+    try{sessionStorage.setItem('incontext.lastVideo.v6',chosen.videoId)}catch{}
+  }
+  return '<h2>Today</h2>'+card(chosen)+(items.length>1?B('next','다음 영상'):'');
+}
 function draw(){
 $('nav').innerHTML='<b>Say It Real</b>'+['home:Home','explore:Explore','saved:Saved','review:Review','data:데이터'].map(x=>{const[a,t]=x.split(':');return B('go:'+a,t,view==a?'on':'')}).join('');
 const m=$('main');
-if(view=='home'){const u=all().filter(l=>!S.done.includes(l.id));m.innerHTML=u.length?'<h2>Today</h2>'+card(u[pick%u.length])+(u.length>1?B('next','다음 영상'):''):'<p>준비된 레슨을 모두 마쳤어요.</p>'+B('go:review','복습하기','go')}
+if(view=='home'){m.innerHTML=loadingV6?'<p>레슨을 불러오는 중…</p>':randomHomeV6()}
 if(view=='explore'){const opt=(id,v,a,t)=>`<select id="${id}" aria-label="${t}"><option value="">${t} 전체</option>${[...new Set(a)].map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).join('')}</select>`;
 m.innerHTML='<h2>Explore</h2>'+opt('fc',fc,all().map(l=>l.creator),'크리에이터')+opt('ft',ft,all().flatMap(l=>l.tags),'태그')+all().filter(l=>(!fc||l.creator==fc)&&(!ft||l.tags.includes(ft))).map(card).join('')}
 if(view=='saved'){const a=keys().filter(x=>S.saved.includes(x.k));m.innerHTML='<h2>Saved</h2>'+(a.map(x=>`<div class="row"><mark>${esc(x.e.phrase)}</mark> ${esc(x.e.meaningKo)}<br>${B('open:'+x.l.id,'레슨 열기')}${B('un:'+x.k,'저장 해제')}</div>`).join('')||'<p>레슨의 Learn에서 표현을 저장해 보세요.</p>')}
@@ -54,7 +70,7 @@ function line(s,withKo=ko){const el=document.createElement('div');el.className='
 if(en){const d=document.createElement('div'),t=norm(s.en);let p=0;const hits=(hl?s.highlights||[]:[]).map((x,i)=>[t.indexOf(norm(x)),x.length,i]).filter(x=>x[0]>=0&&x[1]).sort((a,b)=>a[0]-b[0]);
 for(const[at,len,i]of hits){if(at<p)continue;const b=document.createElement('button'),ids=s.expressionIds||[],m=L.expressions.find(e=>ids.includes(e.id)&&norm(e.phrase)==norm(s.highlights[i]));
 b.textContent=s.en.slice(at,at+len);b.dataset.a='info:'+(m?.id??ids[i]??ids.join(','));d.append(s.en.slice(p,at),b);p=at+len}d.append(s.en.slice(p));el.append(d)}
-if(withKo){const k=document.createElement('small');k.textContent=s.ko;el.append(k)}const i=L.subtitles.indexOf(s);if(i>=0)for(const[d,f]of[[-1,'prepend'],[1,'append']]){const x=L.subtitles[i+d],q=document.createElement('p');q.className='dim';q.textContent=x?(en?x.en:x.ko):'';el[f](q)}return el}
+if(withKo){const k=document.createElement('small');k.textContent=s.ko;el.append(k)}return el}
 function sub(s,anim){const box=$('#sub');if(!box||box.hidden||(anim&&s===shownSub))return;shownSub=s;const olds=[...box.children],prev=olds.pop();olds.forEach(x=>x.remove());const el=line(s);box.append(el);
 if(!prev)return;if(!anim||matchMedia('(prefers-reduced-motion:reduce)').matches)return prev.remove();
 const o={duration:220,easing:'ease-out'};el.animate([{transform:'translateY(35%)',opacity:0},{transform:'none',opacity:1}],o);prev.animate([{transform:'none',opacity:1},{transform:'translateY(-35%)',opacity:0}],{...o,fill:'forwards'}).onfinish=()=>prev.remove()}
@@ -85,7 +101,7 @@ setInterval(()=>{if(!ready||view!='lesson'||!yt.getCurrentTime||Date.now()<wait)
 if(Math.abs(t-lastT)>1.5)lock=null;lastT=t;
 const seek=x=>{yt.seekTo(x,true);lastT=x;wait=Date.now()+300};
 if(rep&&!cur?.done){lock??=L.subtitles.find(s=>t>=s.startSec&&t<s.endSec)||null;if(lock&&(st==1||st==0)&&t>=lock.endSec-.08){seek(lock.startSec);yt.playVideo();return}}
-const s=lock||subAt(t);if(s&&t<=s.endSec+1)sub(s,true);else if(L.subtitles.length)sub(t<L.subtitles[0].startSec?L.subtitles[0]:BLANK,true);
+const s=lock||subAt(t);if(s&&t<s.endSec)sub(s,true);else if(L.subtitles.length)sub(t<L.subtitles[0].startSec?L.subtitles[0]:BLANK,true);
 if(st!=1&&st!=0)return;const a=cur?.a??L.startSec,b=cur?.b??L.endSec;
 if(t>=b-.08||st==0){if(loop){seek(a);yt.playVideo()}else{yt.pauseVideo();const d=cur?.done;cur=null;d?.()}}else if(t<L.startSec-1)seek(L.startSec)},80);
 async function record(){if(rec){if(rec.state=='recording')rec.stop();return}yt?.pauseVideo?.();const g=gen;let st;
@@ -106,7 +122,7 @@ if(a=='info'){yt?.pauseVideo?.();cur=null;info=x.split(',');return panel()}
 if(a=='fix'){const{l,i}=tail()[+x],c=structuredClone(l);for(const f of['en','ko','startSec','endSec']){const v=$('#r'+x+f).value;c.subtitles[i][f]=f.endsWith('Sec')?+v:v}try{check({schemaVersion:1,lessons:[c]},new Set);c.edited=true;upsert([c]);note=keep?'저장했어요.':'이번 접속에만 반영했어요. 백업해 두세요.'}catch(e){note=String(e)}return draw()}
 if(a=='json'){const o=$('#out');o.value=JSON.stringify({schemaVersion:1,lessons:[tail()[+x].l]},null,1);o.select();navigator.clipboard?.writeText(o.value);return}
 if(a=='site'){fetch('lesson.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw'lesson.json이 없어요';return r.json()}).then(d=>{upsert(check(d,new Set));note='lesson.json을 불러왔어요.'}).catch(e=>note=String(e.message||e)).then(()=>view=='data'&&draw());return}
-if(a=='go')return go(x);if(a=='next'){pick++;return draw()}if(a=='open'){leave();L=all().find(l=>l.id==x);view='lesson';step=n=0;shown=false;return draw()}
+if(a=='go')return go(x);if(a=='next'){homeIdV6='';return draw()}if(a=='open'){leave();L=all().find(l=>l.id==x);view='lesson';step=n=0;shown=false;return draw()}
 if(a=='un'){toggle(S.saved,b.dataset.a.slice(3),false);return draw()}
 if(a=='again'||a=='easy'){const c=queue.shift();if(a=='again'){queue.push(c);toggle(S.hard,c.k,true)}else toggle(S.hard,c.k,false);shown=false;return draw()}
 if(a=='show'){shown=true;return view=='review'?draw():panel()}
@@ -116,7 +132,7 @@ if(a=='all')return play(L.startSec,L.endSec);if(a=='rep'){rep=!rep;lock=null}if(
 if(a=='rec')return record();if(a=='alt'){loop=false;const me=$('#me');me.pause();return play(...span(L.expressions[n]),()=>me.play())}
 if(a=='step'){if(rec)return;step=+x;n=0;shown=false;clear()}if(a=='n'){if(rec)return;n+=+x;shown=false;clear()}
 if(a=='en')en=!en;if(a=='ko')ko=!ko;if(a=='save')toggle(S.saved,L.id+'|'+x);if(a=='hard')toggle(S.hard,k,x=='1');
-if(a=='finish'){toggle(S.done,L.id,true);return go('home')}panel()};
+if(a=='finish'){homeIdV6='';toggle(S.done,L.id,true);return go('home')}panel()};
 function clear(){if(clip)URL.revokeObjectURL(clip);clip=heard=msg=''}
 document.onchange=async ev=>{const t=ev.target;if(t.id=='fc'){fc=t.value;draw()}if(t.id=='ft'){ft=t.value;draw()}if(t.id=='rate'){rate=+t.value;yt?.setPlaybackRate?.(rate)}
 if(t.id=='sr'){sr=t.checked&&!!(window.SpeechRecognition||window.webkitSpeechRecognition);if(t.checked&&!sr)msg='이 브라우저는 음성인식을 지원하지 않아요.';panel()}
@@ -125,5 +141,5 @@ if(t.id=='files'||t.id=='back'){const out=[];for(const f of t.files){try{const d
 if(t.id=='files'){const a=check(d,new Set);upsert(a);out.push(f.name+': '+a.length+'개 추가·갱신')}
 else{if(d.app!='incontext'||!['saved','hard','done','extra'].every(k=>Array.isArray(d[k])))throw'Say It Real 백업이 아니에요';check({schemaVersion:1,lessons:d.extra},new Set);S={saved:d.saved,hard:d.hard,done:d.done,extra:d.extra,old:(d.old||[]).filter(o=>o?.e?.practice),v:d.v||0};migrate();out.push('복원했어요')}save()}catch(e){out.push(f.name+': '+(e.message||e))}}note=out.join(' / ');draw()}};
 migrate();draw();
-fetch('lesson.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;upsert(check(d,new Set).filter(l=>!S.extra.some(x=>x.id==l.id&&x.edited)));if(view=='home'||view=='explore')draw()}).catch(e=>console.warn(e));
+fetch('lesson.json',{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;upsert(check(d,new Set).filter(l=>!S.extra.some(x=>x.id==l.id&&x.edited)));}).catch(e=>console.warn(e)).finally(()=>{loadingV6=false;if(view=='home'||view=='explore')draw()});
 </script></body></html>
