@@ -1,9 +1,12 @@
 name: InContext
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/incontext.yml']
   workflow_dispatch:
     inputs:
       repair:
-        description: "기존 3개 레슨 재전사 (처음 한 번 체크, URL 비우기)"
+        description: "기존 3개만 다시 분석 (새 영상 추가 시 체크하지 마세요)"
         required: false
         type: boolean
         default: false
@@ -31,7 +34,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Generate lesson
-        if: github.event_name == 'workflow_dispatch' || env.HAS_YT == 'yes'
         env:
           REPAIR: ${{ inputs.repair }}
           VIDEO: ${{ inputs.video }}
@@ -41,11 +43,12 @@ jobs:
         shell: python
         run: |
           import json, os, re, sys, urllib.request, urllib.error, urllib.parse
+          partial=False
           def fail(msg):
-              print("::error::InContext v6 - "+msg,flush=True)
+              print(("::warning::" if partial else "::error::")+"InContext v7 - "+msg,flush=True)
               sys.exit(1)
           import random, pathlib
-          def choose():
+          def candidates(report):
               handles=list(dict.fromkeys(x.strip().rstrip('/').split('/')[-1] for x in re.split(r'[\s,]+',os.getenv('CHANNELS','').strip()) if x))
               if not handles:
                   handles=[
@@ -85,14 +88,35 @@ jobs:
                   except (OSError,ValueError,KeyError): pass
                   return []
               random.shuffle(handles)
-              recent=[x.get("creator") for x in lessons[-2:]]
-              fallback=None
+              from collections import Counter
+              def norm(x): return re.sub(r'[^a-z0-9]', '', x.lower())
+              by_id=Counter(x['channelId'] for x in lessons if x.get('channelId'))
+              old_names=Counter(norm(x['creator']) for x in lessons if not x.get('channelId'))
+              old_ids={x['videoId'] for x in lessons}
+              for vid in ('JbPTTs1y0sg','qwoAHOsdkOs'):
+                  if vid not in old_ids: old_names[norm(known[vid][2])]+=1
+              channels=[]
               for h in handles[:20]:
                   if not re.fullmatch(r'@?[\w.-]{1,100}',h): continue
                   filt={'id':h} if re.fullmatch(r'UC[\w-]{22}',h) else {'forHandle':h}
-                  ch=get('channels',part='contentDetails',**filt)
-                  if not ch: continue
-                  pl=ch[0]['contentDetails']['relatedPlaylists']['uploads']
+                  ch=get('channels',part='snippet,contentDetails',**filt)
+                  if not ch:
+                      print('::warning::채널 조회 실패',h)
+                      continue
+                  info=ch[0]
+                  cid=info['id']
+                  if any(x[1]==cid for x in channels): continue
+                  name=info['snippet']['title']
+                  count=by_id[cid]+old_names[norm(name)]
+                  channels.append((count,cid,info['contentDetails']['relatedPlaylists']['uploads'],name))
+              channels.sort(key=lambda x:x[0])
+              missing=sum(n==0 for n,_,_,_ in channels)
+              report(f'조회된 채널 {len(channels)}개 중 아직 레슨이 없는 채널 {missing}개')
+              for n,_,_,name in channels:
+                  report('- '+re.sub(r'[^a-zA-Z0-9 _.-]','',name)+' · '+str(n)+'편')
+              repair_old=any(x['id']=='tW2A1OfHMFo-44' and len(x['expressions'])<5 for x in lessons)
+              yield min(3,max(1,missing)),repair_old
+              for count,cid,pl,name in channels:
                   videos=get('playlistItems',part='contentDetails',playlistId=pl,maxResults=50)
                   ids=[i['contentDetails']['videoId'] for i in videos if i['contentDetails']['videoId'] not in seen]
                   if not ids: continue
@@ -108,11 +132,8 @@ jobs:
                       options.append((item['id'],weight,item['snippet']['channelTitle']))
                   if options:
                       vid,_,creator=random.choices(options,weights=[o[1] for o in options])[0]
-                      pick=('https://youtu.be/'+vid,creator)
-                      if creator not in recent: return pick
-                      fallback=pick
-              if fallback: return fallback
-              fail("새 영상 후보 없음 | 채널 핸들 또는 기존 레슨 확인")
+                      seen.add(vid)
+                      yield vid,creator,cid
           import math
           known={'tW2A1OfHMFo':(44,133,'Elena Téa'),'JbPTTs1y0sg':(148,202,'Sydney Serena'),'qwoAHOsdkOs':(1067,1122,'alia zaita')}
           key=os.getenv('KEY','').strip()
@@ -132,7 +153,7 @@ jobs:
               return x.strip()
           def ask(stage_name,parts,prompt,schema):
               payload={"model":"gemini-3.1-flash-lite","background":True,"store":True,"input":parts+[{"type":"text","text":prompt}],"response_format":{"type":"text","mime_type":"application/json","schema":schema}}
-              print("InContext v6 |",stage_name,flush=True)
+              print("InContext v7 |",stage_name,flush=True)
               import time, socket, ssl, http.client
               root="https://generativelanguage.googleapis.com/v1beta/interactions"
               headers={"x-goog-api-key":key,"Content-Type":"application/json"}
@@ -278,6 +299,15 @@ jobs:
                   if os.getenv("GITHUB_STEP_SUMMARY"):
                       with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf8") as f: print(msg,file=f)
               report("### 레슨 검사 결과")
+              auto=not repair and not url
+              target=3 if repair else 1
+              fix=False
+              if auto:
+                  pool=candidates(report)
+                  target,fix=next(pool)
+                  if fix and os.getenv('GITHUB_EVENT_NAME')=='push': target=min(target,2)
+                  elif fix and target==3: fix=False
+              report("")
               report("영상 ID | 검사 | 자막 | 표현")
               report("---|---|---|---")
               if repair:
@@ -287,28 +317,38 @@ jobs:
                   v=u.path.strip('/') if u.hostname=='youtu.be' else urllib.parse.parse_qs(u.query).get('v',[''])[0]
                   if u.scheme!='https' or u.hostname not in ('youtube.com','www.youtube.com','m.youtube.com','youtu.be') or not re.fullmatch(r'[a-zA-Z0-9_-]{11}',v): fail('유튜브 주소 확인')
                   tasks=[(v,'')]
-              else: tasks=[None,None]
-              for task in tasks:
-                  if task: v,channel=task
-                  else:
-                      url,channel=choose()
-                      v=url.split('/')[-1]
+              else:
+                  import itertools
+                  tasks=itertools.islice(pool,target+1)
+              def run_one(v,channel,cid=''):
+                  global partial
                   try:
                       item=build(v,channel)
+                      if cid: item['channelId']=cid
                       results.append(item)
+                      partial=True
                       report(f"{v} | 통과 | {len(item['subtitles'])} | {len(item['expressions'])}")
-                      if not repair: break
                   except (Reject,KeyError,ValueError,IndexError,TypeError,OverflowError) as err:
                       report(f'{v} | 미통과 · 기존 데이터 유지 | — | —')
                       print('::warning::'+v+' 검증 실패: '+(str(err) if isinstance(err,Reject) else '응답 형식 오류'))
+              try:
+                  for task in tasks:
+                      run_one(*task)
+                      if len(results)>=target: break
+                  if fix and len(results)<3:
+                      run_one('tW2A1OfHMFo','Elena Téa')
+              except SystemExit:
+                  if not results: raise
+                  print('::warning::API 중단. 먼저 통과한 레슨만 게시합니다.')
+                  report('API 중단. 통과한 항목만 게시합니다.')
+              if auto: report('이번에 새로 추가할 영상 수: '+str(sum(x['videoId'] not in known for x in results)))
               if not results: fail('통과한 레슨 없음. 이전 데이터 유지')
               if repair and len(results)<3: print('::warning::일부만 통과. 실패한 레슨은 이전 데이터 유지')
               with open('lesson.json','w',encoding='utf8') as f:
                   json.dump(dict(schemaVersion=1,lessons=results),f,ensure_ascii=False,indent=2)
               print('게시할 레슨 수:',len(results))
           main()
-      - if: github.event_name == 'workflow_dispatch' || env.HAS_YT == 'yes'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: InContext
           path: lesson.json
