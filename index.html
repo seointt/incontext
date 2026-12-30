@@ -59,11 +59,32 @@ m.innerHTML='<h2>Explore</h2>'+opt('fc',fc,all().map(l=>l.creator),'크리에이
 if(view=='saved'){const a=keys().filter(x=>S.saved.includes(x.k));m.innerHTML='<h2>Saved</h2>'+(a.map(x=>`<div class="row"><mark>${esc(x.e.phrase)}</mark> ${esc(x.e.meaningKo)}<br>${B('open:'+x.l.id,'레슨 열기')}${B('un:'+x.k,'저장 해제')}</div>`).join('')||'<p>레슨의 Learn에서 표현을 저장해 보세요.</p>')}
 if(view=='review'){queue??=keys().filter(x=>S.saved.includes(x.k)||S.hard.includes(x.k));const x=queue[0];m.innerHTML='<h2>Review</h2>'+(x?`<p>남은 카드 ${queue.length}장</p><h1>${esc(x.e.practice.promptKo)}</h1>`+(shown?`<p>${hi(x.e.practice.exampleEn,[x.e.practice.highlight])}</p><p class="sub">직접 만든 응용 예문이에요.</p>`+B('again','다시 연습')+B('easy','익숙함','go'):B('show','말했어요, 답안 보기')):'<p>지금 복습할 카드가 없어요. 표현을 저장하거나 어려움으로 표시하면 여기에 모여요.</p>')}
 if(view=='data')m.innerHTML=`<h2>데이터</h2><p><label><input type="checkbox" id="keep" ${keep?'checked':''}> 이 기기에 저장 (빌린 컴퓨터라면 꺼 두세요)</label></p><p>레슨 JSON 추가 <input type="file" id="files" accept=".json" multiple></p><p>백업 복원 <input type="file" id="back" accept=".json"></p>${B('export','학습 데이터 내보내기')}${B('wipe',armed?'한 번 더 누르면 지워요':'이 사이트 데이터 지우기')}<p id="note">${esc(note)}</p><p>${B('site','사이트의 lesson.json 불러오기')}</p><textarea id="out" readonly aria-label="내보낸 데이터"></textarea>`+review();
-if(view=='lesson'){m.innerHTML=`<p class="sub">${esc(L.creator)}</p>${titles(L)}<div class="two"><div><div id="video">${thumb(L)}</div><div id="sub"></div>${B('all','구간 재생','go')}${B('pause','일시정지')}${B('loop','구간 반복')}<select id="rate" aria-label="배속">${[.75,1,1.25].map(r=>`<option value="${r}" ${r==rate?'selected':''}>${r}배속</option>`)}</select><p id="fb">원본 ${fmt(L.startSec)}~${fmt(L.endSec)}. 영상이 안 나오면 <a target="_blank" rel="noopener" href="${url(L)}">YouTube에서 ${Math.floor(L.startSec)}초부터 보기</a> (${fmt(L.endSec)}에서 직접 멈춰 주세요)</p></div><div id="panel"></div></div>`;panel()}}
+if(view=='lesson'){m.innerHTML=`<p class="sub">${esc(L.creator)}</p>${titles(L)}<div class="two"><div><div id="video">${thumb(L)}</div><div id="sub"></div><details style="margin:8px 0"><summary style="cursor:pointer">자막 싱크 조절</summary><p id="timing9">${L.syncLabel}</p>${B('sync9:early','0.2초 앞당기기')}${B('sync9:late','0.2초 늦추기')}<p>뒤로 갈수록 어긋날 때</p>${B('sync9:faster','끝부분 −0.5초')}${B('sync9:slower','끝부분 +0.5초')}${B('sync9:reset','초기화')}<p>이 탭에서만 기억해요. 녹음 중에는 조절할 수 없어요.</p></details>${B('all','구간 재생','go')}${B('pause','일시정지')}${B('loop','구간 반복')}<select id="rate" aria-label="배속">${[.75,1,1.25].map(r=>`<option value="${r}" ${r==rate?'selected':''}>${r}배속</option>`)}</select><p id="fb">원본 ${fmt(L.startSec)}~${fmt(L.endSec)}. 영상이 안 나오면 <a target="_blank" rel="noopener" href="${url(L)}">YouTube에서 ${Math.floor(L.startSec)}초부터 보기</a> (${fmt(L.endSec)}에서 직접 멈춰 주세요)</p></div><div id="panel"></div></div>`;panel()}}
 const end=c=>L.cues.map(x=>x.startSec).filter(t=>t>c).sort((a,b)=>a-b)[0]??L.endSec;
 const subAt=t=>L.subtitles.findLast(s=>s.startSec<=t);
 const span=e=>{const s=L.subtitles.find(s=>s.startSec<=e.cueStart&&e.cueStart<s.endSec);return s?[s.startSec,s.endSec]:[e.cueStart,end(e.cueStart)]};
 const ref=()=>L.subtitles.find(s=>s.startSec==span(L.expressions[n])[0]);
+const syncCache9=new Map();
+function adjustSync9(src,mode='load'){
+  const key='sync9:'+src.id+':'+(src.syncVersion||0);
+  let pair=syncCache9.get(key)||[0,0];
+  if(!syncCache9.has(key))try{const q=JSON.parse(sessionStorage.getItem(key));if(Array.isArray(q)&&q.length===2&&q.every(v=>Number.isFinite(v)&&Math.abs(v)<=12))pair=q}catch{}
+  let [base,tail]=pair;
+  const limit=x=>Math.round(10*Math.max(-12,Math.min(12,x)))/10;
+  if(mode==='reset')base=tail=0;
+  if(mode==='early'||mode==='late')base=limit(base+(mode==='early'?-.2:.2));
+  if(mode==='faster'||mode==='slower')tail=limit(tail+(mode==='faster'?-.5:.5));
+  syncCache9.set(key,[base,tail]);
+  if(mode!=='load')try{sessionStorage.setItem(key,JSON.stringify([base,tail]))}catch{}
+  const l=structuredClone(src),duration=src.endSec-src.startSec;
+  const move=t=>+(t+Math.max(-src.startSec,base)+Math.max(-duration*.5,tail)*(t-src.startSec)/duration).toFixed(4);
+  for(const s of l.subtitles){s.startSec=move(s.startSec);s.endSec=move(s.endSec)}
+  for(const e of l.expressions)e.cueStart=move(e.cueStart);
+  for(const c of l.cues)c.startSec=move(c.startSec);
+  l.startSec=move(src.startSec);l.endSec=move(src.endSec);
+  l.syncLabel='전체 '+base.toFixed(1)+'초 · 끝부분 추가 '+tail.toFixed(1)+'초';
+  return l
+}
 const BLANK={en:'',ko:''};
 const norm=s=>s.toLowerCase().replace(/[’‘]/g,"'");
 function line(s,withKo=ko){const el=document.createElement('div');el.className='line';if(!s){el.textContent='원문 자막이 없는 영상이에요.';return el}
@@ -73,8 +94,8 @@ b.textContent=s.en.slice(at,at+len);b.dataset.a='info:'+(m?.id??ids[i]??ids.join
 if(withKo){const k=document.createElement('small');k.textContent=s.ko;el.append(k)}return el}
 function sub(s,anim){const box=$('#sub');if(!box||box.hidden||(anim&&s===shownSub))return;shownSub=s;const olds=[...box.children],prev=olds.pop();olds.forEach(x=>x.remove());const el=line(s);box.append(el);
 if(!prev)return;if(!anim||matchMedia('(prefers-reduced-motion:reduce)').matches)return prev.remove();
-const o={duration:220,easing:'ease-out'};el.animate([{transform:'translateY(35%)',opacity:0},{transform:'none',opacity:1}],o);prev.animate([{transform:'none',opacity:1},{transform:'translateY(-35%)',opacity:0}],{...o,fill:'forwards'}).onfinish=()=>prev.remove()}
-function fit(){const box=$('#sub');if(!box)return;box.hidden=step!=0&&step!=2;if(box.hidden)return;let h=90;for(const s of L.subtitles){const el=line(s,true);el.style.bottom='auto';box.append(el);h=Math.max(h,el.scrollHeight+16);el.remove()}box.style.height=h+'px';const t=ready&&yt.getCurrentTime?yt.getCurrentTime():0,s=subAt(t);box.replaceChildren();sub(t<L.startSec?L.subtitles[0]:s,false)}
+const o={duration:100,easing:'ease-out'};el.animate([{transform:'translateY(35%)',opacity:0},{transform:'none',opacity:1}],o);prev.animate([{transform:'none',opacity:1},{transform:'translateY(-35%)',opacity:0}],{...o,fill:'forwards'}).onfinish=()=>prev.remove()}
+function fit(){const box=$('#sub');if(!box)return;box.hidden=step!=0&&step!=2;if(box.hidden)return;let h=90;for(const s of L.subtitles){const el=line(s,true);el.style.bottom='auto';box.append(el);h=Math.max(h,el.scrollHeight+16);el.remove()}box.style.height=h+'px';const t=ready&&yt.getCurrentTime?yt.getCurrentTime():0,s=subAt(t);box.replaceChildren();sub(!ready?L.subtitles[0]:(s&&t<s.endSec?s:BLANK),false)}
 addEventListener('resize',fit);
 function remap(a,b){const map={};for(const e of a.expressions){const k=a.id+'|'+e.id;if(!S.saved.includes(k)&&!S.hard.includes(k))continue;const m=b.expressions.find(x=>norm(x.phrase)==norm(e.phrase));
 if(m)map[k]=b.id+'|'+m.id;else{const id='old'+S.old.length+'_'+e.id;S.old.push({id:a.id,e:{...e,id}});map[k]=a.id+'|'+id}}
@@ -95,13 +116,13 @@ if(step==3)h+=nav+`<h1>${esc(e.practice.promptKo)}</h1>`+(shown?`<p>${hi(e.pract
 $('#panel').innerHTML=h;fit()}
 function play(a,b,done){cur={a,b,done};lock=null;lastT=a;wait=Date.now()+400;if(ready){yt.setPlaybackRate(rate);yt.seekTo(a,true);yt.playVideo();return}if(yt)return;
 const fail=()=>{if(view=='lesson'&&!ready){$('#fb').insertAdjacentHTML('afterbegin','<b>여기서는 영상 임베드가 차단됐어요. </b>');const d=cur?.done;cur=null;d?.()}},g=gen;yt={};setTimeout(()=>g==gen&&fail(),8000);
-const make=()=>{if(g!=gen)return;const d=document.createElement('div');$('#video').replaceChildren(d);yt=new YT.Player(d,{videoId:L.videoId,playerVars:{start:Math.floor(L.startSec),end:Math.ceil(L.endSec),playsinline:1},events:{onReady:()=>{ready=true;if(cur)play(cur.a,cur.b,cur.done)},onError:()=>{ready=false;fail()}}})};
+const make=()=>{if(g!=gen)return;const d=document.createElement('div');$('#video').replaceChildren(d);yt=new YT.Player(d,{videoId:L.videoId,playerVars:{start:Math.floor(L.startSec),playsinline:1},events:{onReady:()=>{ready=true;if(cur)play(cur.a,cur.b,cur.done)},onError:()=>{ready=false;fail()}}})};
 if(window.YT?.Player)make();else{window.onYouTubeIframeAPIReady=make;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=fail;document.head.append(s)}}
 setInterval(()=>{if(!ready||view!='lesson'||!yt.getCurrentTime||Date.now()<wait)return;const t=yt.getCurrentTime(),st=yt.getPlayerState();if(![0,1,2,3].includes(st))return;
 if(Math.abs(t-lastT)>1.5)lock=null;lastT=t;
 const seek=x=>{yt.seekTo(x,true);lastT=x;wait=Date.now()+300};
 if(rep&&!cur?.done){lock??=L.subtitles.find(s=>t>=s.startSec&&t<s.endSec)||null;if(lock&&(st==1||st==0)&&t>=lock.endSec-.08){seek(lock.startSec);yt.playVideo();return}}
-const s=lock||subAt(t);if(s&&t<s.endSec)sub(s,true);else if(L.subtitles.length)sub(t<L.subtitles[0].startSec?L.subtitles[0]:BLANK,true);
+const s=lock||subAt(t);if(s&&t<s.endSec)sub(s,true);else if(L.subtitles.length)sub(BLANK,true);
 if(st!=1&&st!=0)return;const a=cur?.a??L.startSec,b=cur?.b??L.endSec;
 if(t>=b-.08||st==0){if(loop){seek(a);yt.playVideo()}else{yt.pauseVideo();const d=cur?.done;cur=null;d?.()}}else if(t<L.startSec-1)seek(L.startSec)},80);
 async function record(){if(rec){if(rec.state=='recording')rec.stop();return}yt?.pauseVideo?.();const g=gen;let st;
@@ -122,13 +143,21 @@ if(a=='info'){yt?.pauseVideo?.();cur=null;info=x.split(',');return panel()}
 if(a=='fix'){const{l,i}=tail()[+x],c=structuredClone(l);for(const f of['en','ko','startSec','endSec']){const v=$('#r'+x+f).value;c.subtitles[i][f]=f.endsWith('Sec')?+v:v}try{check({schemaVersion:1,lessons:[c]},new Set);c.edited=true;upsert([c]);note=keep?'저장했어요.':'이번 접속에만 반영했어요. 백업해 두세요.'}catch(e){note=String(e)}return draw()}
 if(a=='json'){const o=$('#out');o.value=JSON.stringify({schemaVersion:1,lessons:[tail()[+x].l]},null,1);o.select();navigator.clipboard?.writeText(o.value);return}
 if(a=='site'){fetch('lesson.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw'lesson.json이 없어요';return r.json()}).then(d=>{upsert(check(d,new Set));note='lesson.json을 불러왔어요.'}).catch(e=>note=String(e.message||e)).then(()=>view=='data'&&draw());return}
-if(a=='go')return go(x);if(a=='next'){homeIdV6='';return draw()}if(a=='open'){leave();L=all().find(l=>l.id==x);view='lesson';step=n=0;shown=false;return draw()}
+if(a=='go')return go(x);if(a=='next'){homeIdV6='';return draw()}if(a=='open'){leave();L=adjustSync9(all().find(l=>l.id==x));view='lesson';step=n=0;shown=false;return draw()}
 if(a=='un'){toggle(S.saved,b.dataset.a.slice(3),false);return draw()}
 if(a=='again'||a=='easy'){const c=queue.shift();if(a=='again'){queue.push(c);toggle(S.hard,c.k,true)}else toggle(S.hard,c.k,false);shown=false;return draw()}
 if(a=='show'){shown=true;return view=='review'?draw():panel()}
 if(a=='wipe'){if(armed){note='';try{localStorage.removeItem(KEY)}catch{}S=blank();keep=false;armed=false;note='지웠어요.'}else armed=true;return draw()}
 if(a=='export'){const o=$('#out');o.value=JSON.stringify({app:'incontext',...S});o.select();navigator.clipboard?.writeText(o.value).then(()=>$('#note').textContent='복사했어요. 메모장에 .json으로 저장하세요.',()=>{$('#note').textContent='아래 내용을 직접 복사하세요.'});return}
-if(a=='all')return play(L.startSec,L.endSec);if(a=='rep'){rep=!rep;lock=null}if(a=='hl')hl=!hl;if(a=='seg')return play(+x,+y);if(a=='pause')return yt?.pauseVideo?.();if(a=='loop'){loop=!loop;b.classList.toggle('on',loop);return}
+if(a=='sync9'){
+      if(rec||view!='lesson')return;
+      L=adjustSync9(all().find(l=>l.id==L.id),x);
+      lock=null;cur=null;shownSub=null;
+      $('#timing9').textContent=L.syncLabel;
+      const fb=$('#fb');if(fb&&fb.querySelector('a')){fb.querySelector('a').href=url(L);fb.querySelector('a').textContent='YouTube에서 '+Math.floor(L.startSec)+'초부터 보기';fb.firstChild.textContent='원본 '+fmt(L.startSec)+'~'+fmt(L.endSec)+'. 영상이 안 나오면 ';fb.lastChild.textContent=' ('+fmt(L.endSec)+'에서 직접 멈춰 주세요)'}
+      panel();fit();return
+    }
+    if(a=='all')return play(L.startSec,L.endSec);if(a=='rep'){rep=!rep;lock=null}if(a=='hl')hl=!hl;if(a=='seg')return play(+x,+y);if(a=='pause')return yt?.pauseVideo?.();if(a=='loop'){loop=!loop;b.classList.toggle('on',loop);return}
 if(a=='rec')return record();if(a=='alt'){loop=false;const me=$('#me');me.pause();return play(...span(L.expressions[n]),()=>me.play())}
 if(a=='step'){if(rec)return;step=+x;n=0;shown=false;clear()}if(a=='n'){if(rec)return;n+=+x;shown=false;clear()}
 if(a=='en')en=!en;if(a=='ko')ko=!ko;if(a=='save')toggle(S.saved,L.id+'|'+x);if(a=='hard')toggle(S.hard,k,x=='1');
