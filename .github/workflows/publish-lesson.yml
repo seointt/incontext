@@ -77,20 +77,102 @@ jobs:
               if not 1<=len(batch)<=3: raise SystemExit('레슨 수 오류')
               for lesson in batch:
                   def check(ok):
-                      if not ok: raise SystemExit('레슨 검증 실패. InContext v6로 다시 실행하세요.')
-                  check(lesson.get('reviewVersion')==6 and re.fullmatch(r'[\w-]{11}',lesson['videoId']))
-                  check(lesson['id']==lesson['videoId']+'-'+str(int(lesson['startSec'])))
+                      if not ok: raise SystemExit('레슨 검증 실패. InContext v10로 다시 실행하세요.')
+                  check(lesson.get('reviewVersion') in (6,10) and re.fullmatch(r'[\w-]{11}',lesson['videoId']))
+                  check(re.fullmatch(re.escape(lesson['videoId'])+r'-[0-9]+',lesson['id']))
+                  native=lesson.get('reviewVersion')==10
+                  if native:
+                      check(lesson['subtitleMode'] in ('youtube_manual_en','youtube_auto_en'))
+                      check(49<=lesson['endSec']-lesson['startSec']<=72)
+                      check(lesson['subtitles'][0]['startSec']==lesson['startSec'] and lesson['subtitles'][-1]['endSec']==lesson['endSec'])
                   sub,ex=lesson['subtitles'],lesson['expressions']
                   check(5<=len(ex)<=7 and len({e['phrase'].casefold() for e in ex})==len(ex))
                   prev=lesson['startSec']
-                  for s in sub:
-                      check((0<=s['startSec']-prev<=3 or [prev,s['startSec']] in lesson['checkedPauses']) and 0<s['endSec']-s['startSec']<=6.5 and s['en'].strip() and s['ko'].strip())
+                  for ix,s in enumerate(sub):
+                      if native:
+                          check(0<s['sourceDuration']<=15 and s['sourceEndSec']==round(s['startSec']+s['sourceDuration'],6))
+                          check(s['endSec']==min(s['sourceEndSec'],sub[ix+1]['startSec'] if ix+1<len(sub) else s['sourceEndSec']))
+                      check((0<=s['startSec']-prev<=3 or [prev,s['startSec']] in lesson['checkedPauses']) and 0<s['endSec']-s['startSec']<=(15 if native else 6.5) and s['en'].strip() and s['ko'].strip())
                       prev=s['endSec']
                   check(0<=lesson['endSec']-prev<=3 or [prev,lesson['endSec']] in lesson['checkedPauses'])
                   for e in ex:
                       check(any(s['startSec']==e['cueStart'] and e['phrase'] in s['en'] and e['phrase'] in s['highlights'] and e['id'] in s['expressionIds'] for s in sub))
                   m[lesson['id']]=lesson
               dest.write_text(json.dumps(dict(schemaVersion=1,lessons=list(m.values())),ensure_ascii=False,indent=2,allow_nan=False))
+          dest=pathlib.Path('lesson.json')
+          if dest.exists():
+              data=json.loads(dest.read_text())
+              changed=False
+              # Whole-second transcript anchors, with approximate splits within multi-sentence blocks.
+              anchors={
+                'C4dlx5eqjK8-1059':(1059.088,1113.14,[1067,None,1074,1075.1,1076.6,1078,1081,1082.7,1083.5,1086,1086.95,1088.65,1091.1,1094,1094.8,1097.2,1098.8,1101.4,1102.1,1105.1,1107.55,1109,1117,1119]),
+                'Lpzwrzfn3CE-51':(51.58,101.44,[51.1,52.7,54.3,57.1,59.1,60.25,64.35,69.8,76.65,77.9,78.9,79.85,81.95,83.7,86.65,89.7,93.85,97.15,99,102.1,104.95,107,None,None,108.3])
+              }
+              for l in data['lessons']:
+                  if l.get('reviewVersion')==10 or l['id'] not in anchors or l.get('syncVersion')==9: continue
+                  first,last,ts=anchors[l['id']]
+                  old=l['subtitles']
+                  if len(old)!=len(ts)-1 or old[0]['startSec']!=first or old[-1]['startSec']!=last: continue
+                  keep=[]
+                  for i,(row,t) in enumerate(zip(old,ts)):
+                      if t is None: continue
+                      end=next(x for x in ts[i+1:] if x is not None)
+                      if i==0 and first>1000: end=1069.8
+                      row.update(startSec=t,endSec=end)
+                      keep.append(row)
+                  refs={eid:r['startSec'] for r in keep for eid in r.get('expressionIds',[])}
+                  expr=[e for e in l['expressions'] if e['id'] in refs]
+                  if not 5<=len(expr)<=7: raise SystemExit('표현 연결 확인 필요')
+                  for e in expr: e['cueStart']=refs[e['id']]
+                  l.update(startSec=keep[0]['startSec'],endSec=keep[-1]['endSec'],subtitles=keep,expressions=expr,
+                           cues=[dict(startSec=r['startSec'],summaryKo=r['ko']) for r in keep],
+                           checkedPauses=[],syncVersion=9,timingVerified=False)
+                  print('스크립트 기준 시각 보정:',l['id'],len(keep),len(expr))
+                  changed=True
+              if changed: dest.write_text(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False))
+          if 'function adjustSync9(' not in html:
+              def swap(a,b):
+                  global html
+                  if html.count(a)!=1: raise SystemExit('사이트 구조 확인 필요 '+a[:38])
+                  html=html.replace(a,b)
+              swap('const BLANK=',"""const syncCache9=new Map();
+          function adjustSync9(src,mode='load'){
+            const key='sync9:'+src.id+':'+(src.syncVersion||0);
+            let pair=syncCache9.get(key)||[0,0];
+            if(!syncCache9.has(key))try{const q=JSON.parse(sessionStorage.getItem(key));if(Array.isArray(q)&&q.length===2&&q.every(v=>Number.isFinite(v)&&Math.abs(v)<=12))pair=q}catch{}
+            let [base,tail]=pair;
+            const limit=x=>Math.round(10*Math.max(-12,Math.min(12,x)))/10;
+            if(mode==='reset')base=tail=0;
+            if(mode==='early'||mode==='late')base=limit(base+(mode==='early'?-.2:.2));
+            if(mode==='faster'||mode==='slower')tail=limit(tail+(mode==='faster'?-.5:.5));
+            syncCache9.set(key,[base,tail]);
+            if(mode!=='load')try{sessionStorage.setItem(key,JSON.stringify([base,tail]))}catch{}
+            const l=structuredClone(src),duration=src.endSec-src.startSec;
+            const move=t=>+(t+Math.max(-src.startSec,base)+Math.max(-duration*.5,tail)*(t-src.startSec)/duration).toFixed(4);
+            for(const s of l.subtitles){s.startSec=move(s.startSec);s.endSec=move(s.endSec)}
+            for(const e of l.expressions)e.cueStart=move(e.cueStart);
+            for(const c of l.cues)c.startSec=move(c.startSec);
+            l.startSec=move(src.startSec);l.endSec=move(src.endSec);
+            l.syncLabel='전체 '+base.toFixed(1)+'초 · 끝부분 추가 '+tail.toFixed(1)+'초';
+            return l
+          }
+          const BLANK=""")
+              swap("L=all().find(l=>l.id==x);view='lesson'","L=adjustSync9(all().find(l=>l.id==x));view='lesson'")
+              swap('<div id="sub"></div>',"""<div id="sub"></div><details style="margin:8px 0"><summary style="cursor:pointer">자막 싱크 조절</summary><p id="timing9">${L.syncLabel}</p>${B('sync9:early','0.2초 앞당기기')}${B('sync9:late','0.2초 늦추기')}<p>뒤로 갈수록 어긋날 때</p>${B('sync9:faster','끝부분 −0.5초')}${B('sync9:slower','끝부분 +0.5초')}${B('sync9:reset','초기화')}<p>이 탭에서만 기억해요. 녹음 중에는 조절할 수 없어요.</p></details>""")
+              swap("if(a=='all')return play", """if(a=='sync9'){
+                if(rec||view!='lesson')return;
+                L=adjustSync9(all().find(l=>l.id==L.id),x);
+                lock=null;cur=null;shownSub=null;
+                $('#timing9').textContent=L.syncLabel;
+                const fb=$('#fb');if(fb&&fb.querySelector('a')){fb.querySelector('a').href=url(L);fb.querySelector('a').textContent='YouTube에서 '+Math.floor(L.startSec)+'초부터 보기';fb.firstChild.textContent='원본 '+fmt(L.startSec)+'~'+fmt(L.endSec)+'. 영상이 안 나오면 ';fb.lastChild.textContent=' ('+fmt(L.endSec)+'에서 직접 멈춰 주세요)'}
+                panel();fit();return
+              }
+              if(a=='all')return play""")
+              swap('end:Math.ceil(L.endSec),playsinline:1','playsinline:1')
+              swap('sub(t<L.startSec?L.subtitles[0]:s,false)','sub(!ready?L.subtitles[0]:(s&&t<s.endSec?s:BLANK),false)')
+              swap('sub(t<L.subtitles[0].startSec?L.subtitles[0]:BLANK,true)','sub(BLANK,true)')
+              swap('duration:220,easing:', 'duration:100,easing:')
+              page.write_text(html)
       - name: Check JavaScript
         run: |
           python - <<'PY'
@@ -108,5 +190,5 @@ jobs:
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add index.html
           if [ -f lesson.json ]; then git add lesson.json; fi
-          git diff --cached --quiet || { git commit -m "Update random home and verified lesson data" && git push; }
+          git diff --cached --quiet || { git commit -m "Update subtitle timing and playback controls" && git push; }
           gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
