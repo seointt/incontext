@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - name: Generate lesson
         env:
@@ -20,7 +20,7 @@ jobs:
         run: |
           import json, os, re, sys, urllib.request, urllib.error, urllib.parse
           def fail(msg):
-              print("::error::InContext v2 - "+msg,flush=True)
+              print("::error::InContext v3 - "+msg,flush=True)
               sys.exit(1)
           u=urllib.parse.urlparse(os.environ["VIDEO"].strip())
           if u.scheme!="https" or u.hostname not in ("youtube.com","www.youtube.com","m.youtube.com","youtu.be"):
@@ -48,14 +48,51 @@ jobs:
               prompt+=f" This is a fixed clip from {lo} to {hi} seconds. Process the entire supplied clip. Use ABSOLUTE original video times between {lo} and {hi}."
           else:
               prompt+=" Select a coherent 45 to 90 second scene, target 60 seconds. Give absolute times from original video start."
-          payload={"model":"gemini-3.1-flash-lite","store":False,"input":[video,{"type":"text","text":prompt}],"response_format":{"type":"text","mime_type":"application/json","schema":schema}}
-          print("InContext v2 |", "fixed clip" if window else "auto",flush=True)
-          req=urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/interactions",data=json.dumps(payload).encode(),headers={"x-goog-api-key":key,"Content-Type":"application/json"})
-          try:
-              with urllib.request.urlopen(req,timeout=300) as res: reply=json.load(res)
-          except urllib.error.HTTPError as e:
-              fail(str(e.code)+" "+{400:"요청 형식, 키, 영상 지원 여부를 확인하세요.",403:"키 권한 또는 프로젝트 인증을 확인하세요.",404:"모델 또는 API 주소를 확인하세요.",429:"한도 초과. 나중에 다시 실행하세요."}.get(e.code,"Gemini 요청 실패"))
-          except Exception: fail("Gemini 연결 실패")
+          payload={"model":"gemini-3.1-flash-lite","background":True,"store":True,"input":[video,{"type":"text","text":prompt}],"response_format":{"type":"text","mime_type":"application/json","schema":schema}}
+          print("InContext v3 |", "fixed clip" if window else "auto",flush=True)
+          import time, socket, ssl, http.client
+          root="https://generativelanguage.googleapis.com/v1beta/interactions"
+          headers={"x-goog-api-key":key,"Content-Type":"application/json"}
+          def api(stage, suffix="", data=None, timeout=45):
+              req=urllib.request.Request(root+suffix,data=json.dumps(data).encode() if data else None,headers=headers)
+              try:
+                  with urllib.request.urlopen(req,timeout=timeout) as res: return json.load(res)
+              except urllib.error.HTTPError as err:
+                  if stage=="START" and err.code==400 and b"background" in err.read(8192).lower():
+                      print("Background unsupported. Trying synchronous mode.",flush=True)
+                      return api("SYNC",data={**payload,"background":False,"store":False},timeout=660)
+                  if stage=="POLL" and err.code in (500,502,503,504): return None
+                  fail(stage+" HTTP "+str(err.code)+" "+{400:"요청 옵션 또는 영상 확인",401:"키 인증 실패",403:"프로젝트 권한 또는 키 제한",404:"작업 또는 모델을 찾을 수 없음",429:"호출 한도 확인"}.get(err.code,"서비스 오류"))
+              except (ValueError,UnicodeError): fail(stage+" INVALID_JSON")
+              except (OSError,http.client.HTTPException) as err:
+                  cause=getattr(err,"reason",err)
+                  kind=("TIMEOUT" if isinstance(cause,TimeoutError) else "DNS" if isinstance(cause,socket.gaierror) else "TLS" if isinstance(cause,ssl.SSLError) else "NETWORK")
+                  if stage=="POLL" and kind in ("TIMEOUT","NETWORK"): return None
+                  fail(stage+" "+kind)
+          t0=time.monotonic()
+          reply=api("START",data=payload,timeout=90)
+          if not isinstance(reply,dict): fail("START INVALID_RESPONSE")
+          jid=reply.get("id","")
+          retries=0
+          while reply.get("status") in ("in_progress","queued","pending"):
+              if not isinstance(jid,str) or not jid or jid in (".",".."): fail("MISSING_ID")
+              elapsed=int(time.monotonic()-t0)
+              if elapsed>=720: fail("POLL TIMEOUT | 12분 내 완료되지 않음. 서버 작업은 계속될 수 있습니다.")
+              print(f"Gemini 처리 상태 확인 중 ({elapsed}s)",flush=True)
+              time.sleep(10)
+              result=api("POLL","/"+urllib.parse.quote(jid,safe=""))
+              if result is None:
+                  retries+=1
+                  if retries>=3: fail("POLL NETWORK | 연속 조회 오류 3회")
+                  continue
+              if not isinstance(result,dict): fail("POLL INVALID_RESPONSE")
+              retries=0
+              reply=result
+          if reply.get("status","completed")!="completed" or reply.get("error"):
+              detail=json.dumps(reply.get("errors",reply.get("error",{}))).upper()
+              code=next((k for k in ["RESOURCE_EXHAUSTED","QUOTA_EXCEEDED","RATE_LIMIT","PERMISSION_DENIED","INVALID_ARGUMENT","NOT_FOUND","DEADLINE_EXCEEDED","UNAVAILABLE","INTERNAL","SAFETY","CANCELLED","RECITATION"] if k in detail),"FAILED")
+              fail("GEMINI "+code)
+          print("Gemini 응답 수신",flush=True)
           def collect(x):
               if isinstance(x,list): return ''.join(map(collect,x))
               if not isinstance(x,dict): return ''
