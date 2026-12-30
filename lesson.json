@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "lessons": [
+    {
+      "id": "tW2A1OfHMFo-44",
+      "videoId": "tW2A1OfHMFo",
+      "creator": "Elena Téa",
+      "title": "A Day in Italy",
+      "startSec": 44.0,
+      "endSec": 133.0,
+      "level": "B2",
+      "tags": [
+        "travel",
+        "morning routine"
+      ],
+      "subtitles": [
+        {
+          "startSec": 44.0,
+          "endSec": 48.0,
+          "en": "I have had the most incredible weather the past week.",
+          "ko": "지난주 내내 정말 믿을 수 없을 정도로 좋은 날씨였어요.",
+          "highlights": [],
+          "expressionIds": []
+        },
+        {
+          "startSec": 54.0,
+          "endSec": 59.0,
+          "en": "This is I think the third or fourth time that I've stayed here.",
+          "ko": "여기에 머무는 건 아마 세 번째나 네 번째인 것 같아요.",
+          "highlights": [],
+          "expressionIds": []
+        },
+        {
+          "startSec": 59.0,
+          "endSec": 64.0,
+          "en": "So this room, it truly does feel so familiar to me right now.",
+          "ko": "그래서 이 방이 지금 저에게 정말 친숙하게 느껴져요.",
+          "highlights": [],
+          "expressionIds": []
+        },
+        {
+          "startSec": 74.0,
+          "endSec": 78.0,
+          "en": "But without a doubt the best thing about this room is the painted ceiling.",
+          "ko": "하지만 이 방의 가장 좋은 점은 의심할 여지 없이 천장의 그림이에요.",
+          "highlights": [
+            "without a doubt"
+          ],
+          "expressionIds": [
+            "e1"
+          ]
+        },
+        {
+          "startSec": 80.0,
+          "endSec": 84.0,
+          "en": "So I've been really enjoying waking up really early in the mornings while I've been here.",
+          "ko": "여기에 있는 동안 아침 일찍 일어나는 것을 정말 즐기고 있어요.",
+          "highlights": [],
+          "expressionIds": []
+        },
+        {
+          "startSec": 121.0,
+          "endSec": 126.0,
+          "en": "But I thought I could bring you guys to a spot where we might be able to see all of this a little bit better.",
+          "ko": "여러분들에게 이 모든 것을 조금 더 잘 볼 수 있는 곳으로 안내해 드릴 수 있을 것 같다고 생각했어요.",
+          "highlights": [],
+          "expressionIds": []
+        },
+        {
+          "startSec": 129.0,
+          "endSec": 133.0,
+          "en": "But we have to be quiet.",
+          "ko": "하지만 조용히 해야 해요.",
+          "highlights": [],
+          "expressionIds": []
+        }
+      ],
+      "expressions": [
+        {
+          "id": "e1",
+          "cueStart": 74.0,
+          "phrase": "without a doubt",
+          "meaningKo": "의심할 여지 없이",
+          "usageKo": "어떤 사실이 확실하다고 강조할 때 사용합니다.",
+          "practice": {
+            "promptKo": "그 식당이 우리 동네에서 최고라고 생각할 때 어떻게 말할까요?",
+            "exampleEn": "Without a doubt, it is the best restaurant in town.",
+            "highlight": "without a doubt"
+          }
+        }
+      ],
+      "cues": [
+        {
+          "startSec": 44.0,
+          "summaryKo": "지난주 내내 정말 믿을 수 없을 정도로 좋은 날씨였어요."
+        },
+        {
+          "startSec": 54.0,
+          "summaryKo": "여기에 머무는 건 아마 세 번째나 네 번째인 것 같아요."
+        },
+        {
+          "startSec": 59.0,
+          "summaryKo": "그래서 이 방이 지금 저에게 정말 친숙하게 느껴져요."
+        },
+        {
+          "startSec": 74.0,
+          "summaryKo": "하지만 이 방의 가장 좋은 점은 의심할 여지 없이 천장의 그림이에요."
+        },
+        {
+          "startSec": 80.0,
+          "summaryKo": "여기에 있는 동안 아침 일찍 일어나는 것을 정말 즐기고 있어요."
+        },
+        {
+          "startSec": 121.0,
+          "summaryKo": "여러분들에게 이 모든 것을 조금 더 잘 볼 수 있는 곳으로 안내해 드릴 수 있을 것 같다고 생각했어요."
+        },
+        {
+          "startSec": 129.0,
+          "summaryKo": "하지만 조용히 해야 해요."
+        }
+      ],
+      "timingVerified": false,
+      "subtitleMode": "ai_transcript"
+    }
+  ]
+}
