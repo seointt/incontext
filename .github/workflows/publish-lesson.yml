@@ -1,5 +1,9 @@
 name: Publish lesson
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-lesson.yml']
+  workflow_dispatch:
   workflow_run:
     workflows: [InContext]
     types: [completed]
@@ -10,31 +14,99 @@ permissions:
 concurrency: publish-lesson
 jobs:
   publish:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
       - uses: actions/download-artifact@v7
+        if: github.event_name == 'workflow_run'
         with:
           name: InContext
           path: new
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
-      - name: Merge lesson
+      - name: Update homepage and merge checked lessons
+        env:
+          MERGE: ${{ github.event_name == 'workflow_run' }}
         shell: python
         run: |
-          import json, os
-          def load(p):
-              return json.load(open(p, encoding="utf8"))["lessons"] if os.path.exists(p) else []
-          m = {l["id"]: l for l in load("lesson.json") + load("new/lesson.json")}
-          with open("lesson.json", "w", encoding="utf8") as f:
-              json.dump({"schemaVersion": 1, "lessons": list(m.values())}, f, ensure_ascii=False, indent=2)
+          import json, os, pathlib, re, math
+          page=pathlib.Path('index.html')
+          html=page.read_text()
+          if 'function randomHomeV6(' not in html:
+              def replace(a,b):
+                  global html
+                  if html.count(a)!=1: raise SystemExit('index.html 구조가 달라 자동 수정을 중단합니다: '+a[:35])
+                  html=html.replace(a,b)
+              replace("function draw(){", r"""let homeIdV6='',loadingV6=true;
+          function randomHomeV6(){
+            const items=all();
+            if(!items.length)return '<p>레슨을 준비 중이에요.</p>';
+            let chosen=items.find(x=>x.id===homeIdV6);
+            if(!chosen){
+              let last='';
+              try{last=sessionStorage.getItem('incontext.lastVideo.v6')||''}catch{}
+              const pool=items.filter(x=>x.videoId!==last);
+              const candidates=pool.length?pool:items;
+              chosen=candidates[Math.floor(Math.random()*candidates.length)];
+              homeIdV6=chosen.id;
+              try{sessionStorage.setItem('incontext.lastVideo.v6',chosen.videoId)}catch{}
+            }
+            return '<h2>Today</h2>'+card(chosen)+(items.length>1?B('next','다음 영상'):'');
+          }
+          function draw(){""")
+              old=next(line for line in html.splitlines() if line.startswith("if(view=='home'){const u=all().filter("))
+              replace(old,"if(view=='home'){m.innerHTML=loadingV6?'<p>레슨을 불러오는 중…</p>':randomHomeV6()}")
+              replace("if(a=='next'){pick++;return draw()}","if(a=='next'){homeIdV6='';return draw()}")
+              replace("if(a=='finish'){toggle","if(a=='finish'){homeIdV6='';toggle")
+              replace("fetch('lesson.json',{cache:'no-store'}).then(r=>r.ok?r.json():null)", "fetch('lesson.json',{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.ok?r.json():null)")
+              replace("if(view=='home'||view=='explore')draw()}).catch(e=>console.warn(e));", "}).catch(e=>console.warn(e)).finally(()=>{loadingV6=false;if(view=='home'||view=='explore')draw()});")
+              a=html.index("const i=L.subtitles.indexOf(s);if(i>=0)for(")
+              b=html.index("return el}",a)
+              if b-a>500: raise SystemExit('자막 표시 코드 구조 확인 필요')
+              html=html[:a]+html[b:]
+              replace("if(s&&t<=s.endSec+1)sub(s,true)","if(s&&t<s.endSec)sub(s,true)")
+              page.write_text(html)
+          if os.environ['MERGE']=='true':
+              dest=pathlib.Path('lesson.json')
+              current=json.loads(dest.read_text())['lessons'] if dest.exists() else []
+              m={x['id']:x for x in current}
+              batch=json.loads(pathlib.Path('new/lesson.json').read_text())['lessons']
+              if not 1<=len(batch)<=3: raise SystemExit('레슨 수 오류')
+              for lesson in batch:
+                  def check(ok):
+                      if not ok: raise SystemExit('레슨 검증 실패. InContext v6로 다시 실행하세요.')
+                  check(lesson.get('reviewVersion')==6 and re.fullmatch(r'[\w-]{11}',lesson['videoId']))
+                  check(lesson['id']==lesson['videoId']+'-'+str(int(lesson['startSec'])))
+                  sub,ex=lesson['subtitles'],lesson['expressions']
+                  check(5<=len(ex)<=7 and len({e['phrase'].casefold() for e in ex})==len(ex))
+                  prev=lesson['startSec']
+                  for s in sub:
+                      check((0<=s['startSec']-prev<=3 or [prev,s['startSec']] in lesson['checkedPauses']) and 0<s['endSec']-s['startSec']<=6.5 and s['en'].strip() and s['ko'].strip())
+                      prev=s['endSec']
+                  check(0<=lesson['endSec']-prev<=3 or [prev,lesson['endSec']] in lesson['checkedPauses'])
+                  for e in ex:
+                      check(any(s['startSec']==e['cueStart'] and e['phrase'] in s['en'] and e['phrase'] in s['highlights'] and e['id'] in s['expressionIds'] for s in sub))
+                  m[lesson['id']]=lesson
+              dest.write_text(json.dumps(dict(schemaVersion=1,lessons=list(m.values())),ensure_ascii=False,indent=2,allow_nan=False))
+      - name: Check JavaScript
+        run: |
+          python - <<'PY'
+          import pathlib,re,subprocess
+          js=re.findall(r'<script\b[^>]*>(.*?)</script>',pathlib.Path('index.html').read_text(),re.S|re.I)
+          if not any('function randomHomeV6(' in s for s in js): raise SystemExit('홈 함수 없음')
+          for s in js:
+              if s.strip(): subprocess.run(['node','--check','-'],input=s,text=True,check=True)
+          PY
       - name: Commit and rebuild Pages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add lesson.json
-          git diff --cached --quiet || { git commit -m "Add lesson" && git push; }
+          git add index.html
+          if [ -f lesson.json ]; then git add lesson.json; fi
+          git diff --cached --quiet || { git commit -m "Update random home and verified lesson data" && git push; }
           gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
